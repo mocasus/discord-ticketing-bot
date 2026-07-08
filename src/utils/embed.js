@@ -6,7 +6,11 @@ const COLORS = {
   danger:  0xED4245,
   warning: 0xFEE75C,
   info:    0x00B0F4,
+  dark:    0x1E1F22,
+  gold:    0xF1C40F,
 };
+
+const FOOTER = { text: '🎫 Discord Ticketing Bot • v1.0.0' };
 
 function formatPrice(amount, currency = 'IDR') {
   if (currency === 'IDR') return `Rp ${amount.toLocaleString('id-ID')}`;
@@ -19,69 +23,119 @@ function generateOrderCode() {
   return `ORD-${ts}${rand}`;
 }
 
+function statusEmoji(status) {
+  switch (status) {
+    case 'pending':  return '🟡';
+    case 'confirmed': return '🟢';
+    case 'rejected':  return '🔴';
+    default: return '⚪';
+  }
+}
+
+function divider() {
+  return { name: '\u200B', value: '━━━━━━━━━━━━━━━━━━━━━━━━━━━━' };
+}
+
 // Store config embed
 function storeEmbed(store) {
   return new EmbedBuilder()
     .setColor(COLORS.primary)
     .setTitle(`🏪 ${store.name}`)
-    .setDescription('Store configuration is set up and ready.')
+    .setDescription('*Store configured and ready to receive orders.*')
     .addFields(
-      { name: 'Bank', value: store.bank_name || 'Not set', inline: true },
-      { name: 'Account', value: store.bank_account || 'Not set', inline: true },
-      { name: 'Holder', value: store.bank_holder || 'Not set', inline: true },
+      { name: '🏦 Bank', value: store.bank_name || '`Not set`', inline: true },
+      { name: '📋 Account', value: store.bank_account || '`Not set`', inline: true },
+      { name: '👤 Holder', value: store.bank_holder || '`Not set`', inline: true },
+      divider(),
+      { name: '📱 QRIS', value: store.qris_image ? '✅ Set' : '❌ Not set', inline: true },
+      { name: '💱 Currency', value: store.currency || 'IDR', inline: true },
+      { name: '🎫 Admin Role', value: store.admin_role ? `<@&${store.admin_role}>` : '`Not set`', inline: true },
     )
-    .setFooter({ text: 'Discord Ticketing Bot' })
+    .setFooter(FOOTER)
     .setTimestamp();
 }
 
-// Product card embed
-function productEmbed(product, store) {
+// Catalog product card (paginated)
+function catalogEmbed(product, store, index, total) {
   const embed = new EmbedBuilder()
     .setColor(COLORS.primary)
     .setTitle(`📦 ${product.name}`)
+    .setDescription(product.description || '*No description provided.*')
     .addFields(
-      { name: 'Price', value: formatPrice(product.price, store?.currency), inline: true },
-      { name: 'Stock', value: product.stock < 0 ? '∞' : `${product.stock}`, inline: true },
-      { name: 'Category', value: product.category, inline: true },
-    );
+      { name: '💰 Price', value: `\`\`\`${formatPrice(product.price, store?.currency)}\`\`\``, inline: true },
+      { name: '📦 Stock', value: product.stock < 0 ? '∞ Unlimited' : `${product.stock} left`, inline: true },
+      { name: '🏷️ Category', value: `\`${product.category}\``, inline: true },
+    )
+    .setFooter({ text: `Product ${index + 1} of ${total} • ${FOOTER.text}` })
+    .setTimestamp();
 
-  if (product.description) embed.setDescription(product.description);
-  if (product.image_url) embed.setImage(product.image_url);
+  if (product.image_url) embed.setThumbnail(product.image_url);
 
-  embed.setFooter({ text: `Product ID: ${product.id}` }).setTimestamp();
   return embed;
 }
 
-// Invoice embed (sent in ticket thread)
+// Confirm purchase embed (before ticket creation)
+function confirmEmbed(product, store) {
+  return new EmbedBuilder()
+    .setColor(COLORS.warning)
+    .setTitle('🛒 Confirm Your Order')
+    .setDescription('Review your order before proceeding. A private ticket will be created.')
+    .addFields(
+      { name: '📦 Product', value: product.name, inline: false },
+      { name: '💰 Total', value: `\`\`\`${formatPrice(product.price, store.currency)}\`\`\``, inline: true },
+      { name: '📦 Stock', value: product.stock < 0 ? '∞ Unlimited' : `${product.stock} left`, inline: true },
+      divider(),
+      { name: '⚠️ Notice', value: 'Click **✅ Confirm** to create a ticket with the seller, or **❌ Cancel** to abort.' },
+    )
+    .setFooter(FOOTER)
+    .setTimestamp();
+}
+
+// Invoice embed (in ticket thread)
 function invoiceEmbed(order, store, product) {
   const embed = new EmbedBuilder()
-    .setColor(COLORS.warning)
-    .setTitle(`🧾 Invoice ${order.order_code}`)
+    .setColor(COLORS.gold)
+    .setTitle(`🧾 Invoice — ${order.order_code}`)
+    .setDescription('*Please complete your payment within 24 hours. The seller will confirm once received.*')
     .addFields(
-      { name: 'Product', value: order.product_name, inline: false },
-      { name: 'Price', value: formatPrice(order.price, store.currency), inline: true },
-      { name: 'Buyer', value: order.buyer_name, inline: true },
-    )
-    .setDescription('Please complete payment and wait for seller confirmation.')
-    .setFooter({ text: 'Discord Ticketing Bot' })
-    .setTimestamp();
+      { name: '📦 Product', value: `\`\`\`${order.product_name}\`\`\``, inline: false },
+      divider(),
+      { name: '💰 Amount Due', value: `\`\`\`${formatPrice(order.price, store.currency)}\`\`\``, inline: true },
+      { name: '🎫 Status', value: `${statusEmoji(order.status)} \`${order.status.toUpperCase()}\``, inline: true },
+      { name: '👤 Buyer', value: `<@${order.buyer_id}>`, inline: true },
+      divider(),
+    );
 
-  if (store.bank_name || store.bank_account || store.bank_holder) {
+  // Payment details
+  const paymentLines = [];
+  if (store.bank_name) paymentLines.push(`**Bank:** \`${store.bank_name}\``);
+  if (store.bank_account) paymentLines.push(`**Account:** \`${store.bank_account}\``);
+  if (store.bank_holder) paymentLines.push(`**Holder:** \`${store.bank_holder}\``);
+
+  if (paymentLines.length) {
     embed.addFields({
-      name: '💳 Bank Transfer',
-      value: [
-        `**Bank:** ${store.bank_name || '-'}`,
-        `**Account:** ${store.bank_account || '-'}`,
-        `**Holder:** ${store.bank_holder || '-'}`,
-      ].join('\n'),
+      name: '🏦 Bank Transfer',
+      value: paymentLines.join('\n'),
       inline: false,
     });
   }
 
   if (store.qris_image) {
-    embed.addFields({ name: '📱 QRIS', value: 'Scan QRIS image below to pay', inline: false });
+    embed.addFields({
+      name: '📱 QRIS',
+      value: 'Scan the QRIS image below to pay.',
+      inline: false,
+    });
   }
 
+  embed.addFields(
+    divider(),
+    { name: '🕐 Order Time', value: `<t:${Math.floor(new Date(order.created_at).getTime() / 1000)}:F>`, inline: true },
+    { name: '⏰ Expires In', value: `<t:${Math.floor(new Date(order.created_at).getTime() / 1000) + 86400}:R>`, inline: true },
+    { name: '🆔 Order ID', value: `\`${order.id}\``, inline: true },
+  );
+
+  embed.setFooter(FOOTER).setTimestamp();
   return embed;
 }
 
@@ -91,6 +145,7 @@ function successEmbed(title, description) {
     .setColor(COLORS.success)
     .setTitle(`✅ ${title}`)
     .setDescription(description)
+    .setFooter(FOOTER)
     .setTimestamp();
 }
 
@@ -100,6 +155,7 @@ function errorEmbed(title, description) {
     .setColor(COLORS.danger)
     .setTitle(`❌ ${title}`)
     .setDescription(description)
+    .setFooter(FOOTER)
     .setTimestamp();
 }
 
@@ -109,17 +165,17 @@ function ordersEmbed(orders, store) {
     return new EmbedBuilder()
       .setColor(COLORS.info)
       .setTitle('📦 Orders')
-      .setDescription('No orders found.')
+      .setDescription('*No orders found.*')
+      .setFooter(FOOTER)
       .setTimestamp();
   }
 
-  const fields = orders.slice(0, 10).map((o, i) => ({
-    name: `${i + 1}. ${o.order_code}`,
+  const fields = orders.slice(0, 10).map((o) => ({
+    name: `${statusEmoji(o.status)} ${o.order_code}`,
     value: [
       `**Product:** ${o.product_name}`,
       `**Price:** ${formatPrice(o.price, store.currency)}`,
       `**Buyer:** <@${o.buyer_id}>`,
-      `**Status:** ${o.status.toUpperCase()}`,
     ].join('\n'),
     inline: false,
   }));
@@ -128,18 +184,33 @@ function ordersEmbed(orders, store) {
     .setColor(COLORS.primary)
     .setTitle('📦 Orders')
     .addFields(fields)
-    .setFooter({ text: `${orders.length} order(s) total` })
+    .setFooter({ text: `${orders.length} order(s) • ${FOOTER.text}` })
+    .setTimestamp();
+}
+
+// Cancelled order embed
+function cancelledEmbed() {
+  return new EmbedBuilder()
+    .setColor(COLORS.dark)
+    .setTitle('❌ Order Cancelled')
+    .setDescription('*Checkout has been cancelled. No ticket was created.*')
+    .setFooter(FOOTER)
     .setTimestamp();
 }
 
 module.exports = {
   COLORS,
+  FOOTER,
   formatPrice,
   generateOrderCode,
+  statusEmoji,
+  divider,
   storeEmbed,
-  productEmbed,
+  catalogEmbed,
+  confirmEmbed,
   invoiceEmbed,
   successEmbed,
   errorEmbed,
   ordersEmbed,
+  cancelledEmbed,
 };

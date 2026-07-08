@@ -1,6 +1,7 @@
 const { SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { productQueries, storeQueries } = require('../database');
-const { productEmbed, errorEmbed } = require('../utils/embed');
+const { catalogEmbed, errorEmbed } = require('../utils/embed');
+const { setCatalogSession } = require('../handlers/catalog');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -20,43 +21,32 @@ module.exports = {
       return interaction.reply({ embeds: [errorEmbed('Empty Catalog', 'No products yet. Use `/addproduct` to add one.')], ephemeral: true });
     }
 
-    // Group by category
-    const categories = {};
-    for (const p of products) {
-      if (!categories[p.category]) categories[p.category] = [];
-      categories[p.category].push(p);
-    }
+    const index = 0;
+    const product = products[index];
+    const embed = catalogEmbed(product, store, index, products.length);
 
-    const embeds = [];
-    const rows = [];
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('cprev')
+        .setEmoji('◀️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(true), // disabled on first page
+      new ButtonBuilder()
+        .setCustomId(`buy_${product.id}`)
+        .setLabel('Buy')
+        .setEmoji('🛒')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId('cnext')
+        .setEmoji('▶️')
+        .setStyle(ButtonStyle.Secondary)
+        .setDisabled(products.length <= 1),
+    );
 
-    let btnIndex = 0;
-    for (const [cat, items] of Object.entries(categories)) {
-      for (const product of items) {
-        embeds.push(productEmbed(product, store));
+    await interaction.reply({ embeds: [embed], components: [row] });
 
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`buy_${product.id}`)
-            .setLabel(`Buy ${product.name.slice(0, 70)}`)
-            .setStyle(ButtonStyle.Success)
-            .setEmoji('🛒'),
-        );
-        rows.push(row);
-        btnIndex++;
-
-        // Discord limit: 5 rows per message
-        if (rows.length === 5) break;
-      }
-      if (rows.length === 5) break;
-    }
-
-    // Send first product with its button
-    await interaction.reply({ embeds: [embeds[0]], components: [rows[0]] });
-
-    // Send rest as follow-ups (max 5 per interaction)
-    for (let i = 1; i < Math.min(embeds.length, 5); i++) {
-      await interaction.followUp({ embeds: [embeds[i]], components: rows[i] ? [rows[i]] : [] });
-    }
+    // Store pagination session
+    const msg = await interaction.fetchReply();
+    setCatalogSession(msg.id, { products, index, guildId });
   },
 };
