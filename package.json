@@ -1,0 +1,24 @@
+{
+  "name": "discord-ticketing-bot",
+  "version": "1.0.0",
+  "description": "Discord bot for ticketing + auto-order with inline buttons. Single-seller e-commerce per server.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "register": "node src/deploy-commands.js"
+  },
+  "keywords": [
+    "discord",
+    "bot",
+    "ticketing",
+    "ecommerce",
+    "orders"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "discord.js": "^14.26.4",
+    "dotenv": "^17.4.2"
+  }
+}
